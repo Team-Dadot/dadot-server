@@ -530,6 +530,46 @@ class InterviewGenerationIntegrationTest {
         assertTrue(question(task) > 0);
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {3_667_087, 12_000_000})
+    void largePublishedReportsStillGenerateFromSelectedSections(int totalCharacters)
+            throws Exception {
+        padSourceReportsTo(totalCharacters);
+
+        String task = accepted();
+        worker.runOnce();
+
+        assertEquals("SUCCEEDED", state(task));
+        assertTrue(question(task) > 0);
+        assertEquals(totalCharacters, count(
+                "select scanned_characters from interview_generation_jobs where task_id = ?",
+                task
+        ));
+
+        Lease lease = captured.get();
+        assertNotNull(lease);
+        int selectedCharacters = lease.input().sections().stream()
+                .mapToInt(section -> section.content().length()).sum();
+        assertTrue(selectedCharacters > 0);
+        assertTrue(selectedCharacters <= 3 * 16_384);
+        assertTrue(selectedCharacters < totalCharacters);
+        assertTrue(client.encode(lease.model(), lease.rules(), lease.input()).length
+                <= 256 * 1024);
+    }
+
+    @Test
+    void sourceReportsOverTwelveMillionCharactersFailBeforeTaskCreation()
+            throws Exception {
+        padSourceReportsTo(12_000_001);
+
+        error(create(key(), token), 409, "INTERVIEW_INPUT_TOO_LARGE");
+
+        assertEquals(0, count(
+                "select count(*) from ai_tasks where company_id = ?", company
+        ));
+        verify(client, never()).generate(any());
+    }
+
     @Test
     void missingReportAndInputOverflowFailBeforeTaskCreation() throws Exception {
         jdbc.update("""
@@ -1680,6 +1720,32 @@ class InterviewGenerationIntegrationTest {
                 """, id);
 
         return id;
+    }
+
+    private void padSourceReportsTo(int totalCharacters) {
+        long current = count("""
+                select coalesce(sum(char_length(content_text)), 0)
+                from disclosure_sections where company_id = ?
+                """, company);
+        long version = count("""
+                select v.id from disclosure_versions v
+                join disclosures d on d.id = v.disclosure_id
+                where d.company_id = ? and d.report_type = 'ANNUAL'
+                """, company);
+        var rows = new ArrayList<Object[]>();
+        int remaining = Math.toIntExact(totalCharacters - current);
+        for (int index = 0; remaining > 0; index++) {
+            int length = Math.min(remaining, 8192);
+            rows.add(new Object[]{version, company, "capacity-" + index,
+                    "재무제표", "가".repeat(length)});
+            remaining -= length;
+        }
+        jdbc.batchUpdate("""
+                insert into disclosure_sections(
+                    disclosure_version_id, company_id, section_key,
+                    heading, content_text
+                ) values (?, ?, ?, ?, ?)
+                """, rows);
     }
 
     private void source(String type) {

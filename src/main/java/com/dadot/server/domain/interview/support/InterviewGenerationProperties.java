@@ -17,7 +17,7 @@ public record InterviewGenerationProperties(
             @Value("${app.interview-generation.worker-enabled:false}") boolean workerEnabled,
             @Value("${app.interview-generation.model:gpt-6-luna}") String model,
             @Value("${OPENAI_API_KEY:${app.openai.api-key:}}") String apiKey,
-            @Value("${app.interview-generation.max-source-characters:3000000}") int maxSourceCharacters,
+            @Value("${app.interview-generation.max-source-characters:12000000}") int maxSourceCharacters,
             @Value("${app.interview-generation.max-experience-characters:40000}") int maxExperienceCharacters
     ) {
         this.enabled = enabled;
